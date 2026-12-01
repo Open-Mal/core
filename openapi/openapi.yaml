@@ -1,0 +1,555 @@
+openapi: 3.0.3
+info:
+  title: OpenMal Core API
+  version: 0.1.0
+  description: |
+    Internal platform API for OpenMal: consent lifecycle, connector orchestration,
+    and canonical financial resources. Other OpenMal apps (Verify, Link, Assure, Console)
+    depend on these contracts.
+
+    Jurisdiction adapters (UAE Hub / Canada FDX) sit behind this API; external wire
+    formats are not exposed here.
+  contact:
+    name: OpenMal
+    url: https://github.com/Open-Mal/core
+servers:
+  - url: https://api.openmal.io/core/v0
+    description: Production (placeholder)
+  - url: https://sandbox.api.openmal.io/core/v0
+    description: Sandbox
+tags:
+  - name: Consents
+  - name: Resources
+  - name: Connectors
+  - name: Health
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Liveness
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+
+  /consents:
+    post:
+      tags: [Consents]
+      operationId: createConsent
+      summary: Create a data-sharing consent (AwaitingAuthorization)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateConsentRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Consent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+    get:
+      tags: [Consents]
+      operationId: listConsents
+      summary: List consents for a tenant
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/TenantId"
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/ConsentStatus"
+        - name: externalReference
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Consent"
+
+  /consents/{consentId}:
+    parameters:
+      - $ref: "#/components/parameters/ConsentId"
+    get:
+      tags: [Consents]
+      operationId: getConsent
+      summary: Get consent by id
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Consent"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Consents]
+      operationId: patchConsent
+      summary: Patch consent (authorize, bind accounts, suspend)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchConsentRequest"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Consent"
+        "409":
+          description: Illegal status transition
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /consents/{consentId}/revoke:
+    post:
+      tags: [Consents]
+      operationId: revokeConsent
+      summary: Revoke consent (fail-closed for subsequent resource access)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ConsentId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevokeConsentRequest"
+      responses:
+        "200":
+          description: Revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Consent"
+
+  /consents/{consentId}/accounts:
+    get:
+      tags: [Resources]
+      operationId: getConsentAccounts
+      summary: List accounts authorized under consent (canonical model)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ConsentId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Account"
+        "403":
+          description: Consent not effective (revoked/expired/unauthorized)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /consents/{consentId}/accounts/{accountId}/balances:
+    get:
+      tags: [Resources]
+      operationId: getAccountBalances
+      summary: Get balances for an authorized account
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ConsentId"
+        - $ref: "#/components/parameters/AccountId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Balance"
+        "403":
+          description: Missing permission or consent not effective
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /consents/{consentId}/accounts/{accountId}/transactions:
+    get:
+      tags: [Resources]
+      operationId: getAccountTransactions
+      summary: Get bounded transactions for an authorized account
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ConsentId"
+        - $ref: "#/components/parameters/AccountId"
+        - name: fromDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: toDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: pageSize
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransactionPage"
+        "403":
+          description: Missing permission or consent not effective
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /connectors/{jurisdiction}/sync:
+    post:
+      tags: [Connectors]
+      operationId: syncConnector
+      summary: Trigger adapter sync for a consent against a jurisdiction profile
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: jurisdiction
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/Jurisdiction"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [consentId]
+              properties:
+                consentId:
+                  type: string
+                  format: uuid
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobId:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    enum: [queued, running]
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    TenantId:
+      name: tenantId
+      in: query
+      required: true
+      schema:
+        type: string
+    ConsentId:
+      name: consentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AccountId:
+      name: accountId
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+    Jurisdiction:
+      type: string
+      enum: [AE_OPEN_FINANCE, CA_FDX, US_FDX]
+    ConsentStatus:
+      type: string
+      description: |
+        Aligned in meaning with UAE Open Finance consent lifecycle.
+      enum:
+        - AwaitingAuthorization
+        - Authorized
+        - Rejected
+        - Revoked
+        - Expired
+        - Consumed
+        - Suspended
+    PermissionCode:
+      type: string
+      enum:
+        - ReadAccountsBasic
+        - ReadAccountsDetail
+        - ReadBalances
+        - ReadTransactionsBasic
+        - ReadTransactionsDetail
+        - ReadParty
+    CreateConsentRequest:
+      type: object
+      required: [tenantId, permissions, purpose]
+      properties:
+        tenantId:
+          type: string
+        externalReference:
+          type: string
+          description: Lender verification id or Assure run id
+        jurisdiction:
+          $ref: "#/components/schemas/Jurisdiction"
+        permissions:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/PermissionCode"
+        purpose:
+          type: string
+          enum: [Verify, Assure, DataSharing]
+        expirationDateTime:
+          type: string
+          format: date-time
+        redirectUri:
+          type: string
+          format: uri
+    PatchConsentRequest:
+      type: object
+      properties:
+        status:
+          $ref: "#/components/schemas/ConsentStatus"
+        accountIds:
+          type: array
+          items:
+            type: string
+        psuIdentifier:
+          type: string
+        authorizationChannel:
+          type: string
+          enum: [App, Web, Stub]
+    RevokeConsentRequest:
+      type: object
+      properties:
+        revokedBy:
+          type: string
+          enum: [TPP, LFI, PSU, OpenMal]
+        reason:
+          type: string
+    Consent:
+      type: object
+      required: [id, tenantId, status, permissions, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+        externalReference:
+          type: string
+        jurisdiction:
+          $ref: "#/components/schemas/Jurisdiction"
+        status:
+          $ref: "#/components/schemas/ConsentStatus"
+        permissions:
+          type: array
+          items:
+            $ref: "#/components/schemas/PermissionCode"
+        purpose:
+          type: string
+        accountIds:
+          type: array
+          items:
+            type: string
+        psuIdentifier:
+          type: string
+        expirationDateTime:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        revokedAt:
+          type: string
+          format: date-time
+    MoneyAmount:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount:
+          type: string
+          description: Fixed-precision decimal as string
+          example: "1234.56"
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+          example: AED
+    Account:
+      type: object
+      required: [accountId, currency]
+      properties:
+        accountId:
+          type: string
+        currency:
+          type: string
+        accountType:
+          type: string
+        accountSubType:
+          type: string
+        nickname:
+          type: string
+        maskedPan:
+          type: string
+        provenance:
+          $ref: "#/components/schemas/Provenance"
+    Balance:
+      type: object
+      required: [type, amount]
+      properties:
+        type:
+          type: string
+          example: InterimAvailable
+        creditDebitIndicator:
+          type: string
+          enum: [Credit, Debit]
+        amount:
+          $ref: "#/components/schemas/MoneyAmount"
+        dateTime:
+          type: string
+          format: date-time
+    Transaction:
+      type: object
+      required: [transactionId, amount, bookingDateTime]
+      properties:
+        transactionId:
+          type: string
+        amount:
+          $ref: "#/components/schemas/MoneyAmount"
+        creditDebitIndicator:
+          type: string
+          enum: [Credit, Debit]
+        status:
+          type: string
+          enum: [Booked, Pending]
+        bookingDateTime:
+          type: string
+          format: date-time
+        valueDateTime:
+          type: string
+          format: date-time
+        transactionInformation:
+          type: string
+    TransactionPage:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Transaction"
+        nextCursor:
+          type: string
+    Provenance:
+      type: object
+      properties:
+        sourceSystem:
+          type: string
+        mappingVersion:
+          type: string
+        retrievedAt:
+          type: string
+          format: date-time
